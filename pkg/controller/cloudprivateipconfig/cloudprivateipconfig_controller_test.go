@@ -872,6 +872,141 @@ func TestSyncDeleteCloudPrivateIPConfig(t *testing.T) {
 			mockCloudWaitError:       true,
 			expectErrorOnReleaseSync: true,
 		},
+		{
+			// IP already released (status.node empty, finalizer still set) and
+			// the EgressIP delete then sets deletionTimestamp. No cloud call
+			// remains, but the finalizer must be removed.
+			name: "Should remove finalizer on delete when the IP was already released",
+			testObject: &cloudnetworkv1.CloudPrivateIPConfig{
+				ObjectMeta: v1.ObjectMeta{
+					Name:              cloudPrivateIPConfigName,
+					DeletionTimestamp: &v1.Time{Time: time.Now()},
+					Finalizers: []string{
+						cloudPrivateIPConfigFinalizer,
+					},
+				},
+				Spec: cloudnetworkv1.CloudPrivateIPConfigSpec{
+					Node: "",
+				},
+				Status: cloudnetworkv1.CloudPrivateIPConfigStatus{
+					Node: "",
+					Conditions: []v1.Condition{
+						{
+							Type:    string(cloudnetworkv1.Assigned),
+							Status:  v1.ConditionTrue,
+							Reason:  cloudResponseReasonSuccess,
+							Message: "IP address successfully deleted",
+						},
+					},
+				},
+			},
+			expectedObject: &cloudnetworkv1.CloudPrivateIPConfig{
+				ObjectMeta: v1.ObjectMeta{
+					Name:       cloudPrivateIPConfigName,
+					Finalizers: []string{},
+				},
+				Status: cloudnetworkv1.CloudPrivateIPConfigStatus{
+					Node: "",
+					Conditions: []v1.Condition{
+						{
+							Type:   string(cloudnetworkv1.Assigned),
+							Status: v1.ConditionTrue,
+							Reason: cloudResponseReasonSuccess,
+						},
+					},
+				},
+			},
+			expectedTrackedState: []string{},
+		},
+		{
+			// Same stuck state with spec.node still naming a node. The object
+			// is terminating, so this must not assign that node.
+			name: "Should remove finalizer on delete when status.node is empty but spec.node is set",
+			testObject: &cloudnetworkv1.CloudPrivateIPConfig{
+				ObjectMeta: v1.ObjectMeta{
+					Name:              cloudPrivateIPConfigName,
+					DeletionTimestamp: &v1.Time{Time: time.Now()},
+					Finalizers: []string{
+						cloudPrivateIPConfigFinalizer,
+					},
+				},
+				Spec: cloudnetworkv1.CloudPrivateIPConfigSpec{
+					Node: nodeNameA,
+				},
+				Status: cloudnetworkv1.CloudPrivateIPConfigStatus{
+					Node: "",
+					Conditions: []v1.Condition{
+						{
+							Type:   string(cloudnetworkv1.Assigned),
+							Status: v1.ConditionTrue,
+							Reason: cloudResponseReasonSuccess,
+						},
+					},
+				},
+			},
+			expectedObject: &cloudnetworkv1.CloudPrivateIPConfig{
+				ObjectMeta: v1.ObjectMeta{
+					Name:       cloudPrivateIPConfigName,
+					Finalizers: []string{},
+				},
+				Status: cloudnetworkv1.CloudPrivateIPConfigStatus{
+					Node: "",
+					Conditions: []v1.Condition{
+						{
+							Type:   string(cloudnetworkv1.Assigned),
+							Status: v1.ConditionTrue,
+							Reason: cloudResponseReasonSuccess,
+						},
+					},
+				},
+			},
+			expectedTrackedState: []string{},
+		},
+		{
+			// Completed unassign, EgressIP still exists. status.node is empty
+			// and the finalizer is present, but the object is not terminating.
+			name: "Should keep finalizer when the IP is released but the object is not deleting",
+			testObject: &cloudnetworkv1.CloudPrivateIPConfig{
+				ObjectMeta: v1.ObjectMeta{
+					Name: cloudPrivateIPConfigName,
+					Finalizers: []string{
+						cloudPrivateIPConfigFinalizer,
+					},
+				},
+				Spec: cloudnetworkv1.CloudPrivateIPConfigSpec{
+					Node: "",
+				},
+				Status: cloudnetworkv1.CloudPrivateIPConfigStatus{
+					Node: "",
+					Conditions: []v1.Condition{
+						{
+							Type:   string(cloudnetworkv1.Assigned),
+							Status: v1.ConditionTrue,
+							Reason: cloudResponseReasonSuccess,
+						},
+					},
+				},
+			},
+			expectedObject: &cloudnetworkv1.CloudPrivateIPConfig{
+				ObjectMeta: v1.ObjectMeta{
+					Name: cloudPrivateIPConfigName,
+					Finalizers: []string{
+						cloudPrivateIPConfigFinalizer,
+					},
+				},
+				Status: cloudnetworkv1.CloudPrivateIPConfigStatus{
+					Node: "",
+					Conditions: []v1.Condition{
+						{
+							Type:   string(cloudnetworkv1.Assigned),
+							Status: v1.ConditionTrue,
+							Reason: cloudResponseReasonSuccess,
+						},
+					},
+				},
+			},
+			expectedTrackedState: []string{},
+		},
 	}
 	runTests(t, tests)
 }

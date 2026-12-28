@@ -203,8 +203,20 @@ func (c *CloudPrivateIPConfigController) SyncHandler(key string) error {
 
 	nodeNameToAdd, nodeNameToDel := c.computeOp(cloudPrivateIPConfig)
 	switch {
-	// Dequeue on NOOP, there's nothing to do
+	// Nothing to assign or release. An object can still be stuck here: the
+	// cloud IP was already released (status.node is empty) and only later
+	// marked for deletion. computeOp reports a no-op because there is no node
+	// left to release from, but the finalizer would block garbage collection
+	// forever. Drop it. Do not fall through to assign spec.node.
 	case nodeNameToAdd == "" && nodeNameToDel == "":
+		if !cloudPrivateIPConfig.DeletionTimestamp.IsZero() &&
+			controllerutil.ContainsFinalizer(cloudPrivateIPConfig, cloudPrivateIPConfigFinalizer) {
+			klog.Infof("CloudPrivateIPConfig: %s object has been marked for complete deletion", key)
+			controllerutil.RemoveFinalizer(cloudPrivateIPConfig, cloudPrivateIPConfigFinalizer)
+			klog.Infof("Cleaning up IP address and finalizer for CloudPrivateIPConfig: %q, deleting it completely", key)
+			_, err = c.patchCloudPrivateIPConfigFinalizer(cloudPrivateIPConfig)
+			return err
+		}
 		return nil
 	case nodeNameToAdd != "" && nodeNameToDel != "":
 		klog.Infof("CloudPrivateIPConfig: %q will be moved from node %q to node %q", key, nodeNameToDel, nodeNameToAdd)
@@ -594,7 +606,11 @@ func (c *CloudPrivateIPConfigController) getCloudPrivateIPConfig(name string) (*
 // only when the plugin implements cloudprovider.CloudProviderWithMoveIntf and in such case MovePrivateIP will be
 // called. Otherwise only one result will be populated and either AssignPrivateIP or ReleasePrivateIP will be called.
 func (c *CloudPrivateIPConfigController) computeOp(cloudPrivateIPConfig *cloudnetworkv1.CloudPrivateIPConfig) (string, string) {
-	// Delete if the deletion timestamp is set and we still have our finalizer listed
+	// Delete if the deletion timestamp is set and we still have our finalizer listed.
+	// status.Node is empty when the cloud IP was already released and the object
+	// is only later marked for deletion. ("", "") means there is no cloud call
+	// left; SyncHandler still removes the finalizer in that branch. Falling
+	// through here could assign spec.Node onto an object that is going away.
 	if !cloudPrivateIPConfig.DeletionTimestamp.IsZero() && controllerutil.ContainsFinalizer(cloudPrivateIPConfig, cloudPrivateIPConfigFinalizer) {
 		return "", cloudPrivateIPConfig.Status.Node
 	}
